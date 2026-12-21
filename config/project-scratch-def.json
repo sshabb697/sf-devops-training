@@ -1,5 +1,5 @@
 {
-  "orgName": "Demo company",
+  "orgName": "Acme Scratch",
   "edition": "Developer",
   "features": ["EnableSetPasswordInApi"],
   "settings": {

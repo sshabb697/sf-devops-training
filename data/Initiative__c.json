@@ -1,0 +1,21 @@
+{
+    "records": [
+        {
+            "attributes": {
+                "type": "Initiative__c",
+                "referenceId": "Initiative__cRef1"
+            },
+            "Name": "Website Refresh",
+            "Start_Date__c": "2026-12-01",
+            "Status__c": "Planned"
+        },
+        {
+            "attributes": {
+                "type": "Initiative__c",
+                "referenceId": "Initiative__cRef2"
+            },
+            "Name": "Mobile App",
+            "Status__c": "Planned"
+        }
+    ]
+}
