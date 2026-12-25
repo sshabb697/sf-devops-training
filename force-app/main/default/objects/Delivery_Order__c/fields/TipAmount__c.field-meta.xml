@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField>
+    <fullName>TipAmount__c</fullName>
+    <type>Currency</type>
+    <precision>18</precision>
+    <scale>0</scale>
+    <inlineHelpText />
+    <required>false</required>
+    <description>this is for tip</description>
+    <label>Tip Amount</label>
+    <securityClassification>Internal</securityClassification>
+</CustomField>
