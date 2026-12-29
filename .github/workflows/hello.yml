@@ -3,22 +3,22 @@ on:
   push:
   workflow_dispatch:
   jobs:
-  hello:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+    hello:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v7
 
-      - name: Say hello
-        run: |
-          echo "Hello from GitHub Actions!"
-          echo "Branch: ${{ github.ref_name }}"
-          echo "Commit: ${{ github.sha }}"
-          echo "Started by: ${{ github.actor }}"
+        - name: Say hello
+          run: |
+            echo "Hello from GitHub Actions!"
+            echo "Branch: ${{ github.ref_name }}"
+            echo "Commit: ${{ github.sha }}"
+            echo "Started by: ${{ github.actor }}"
 
-      - name: Look around the runner
-        run: |
-          cat /etc/os-release | head -2
-          node -v
-          java -version
-          ls
-          git log --oneline
+        - name: Look around the runner
+          run: |
+            cat /etc/os-release | head -2
+            node -v
+            java -version
+            ls
+            git log --oneline
