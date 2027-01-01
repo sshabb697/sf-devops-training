@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CustomField>
+    <fullName>Rating__c</fullName>
+    <type>AutoNumber</type>
+    <inlineHelpText />
+    <required>false</required>
+    <startingNumber>0</startingNumber>
+    <description>this is to give rating</description>
+    <label>Rating</label>
+    <securityClassification>Internal</securityClassification>
+</CustomField>
