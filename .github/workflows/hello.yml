@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  lwc-checks:
+    name: Jest, ESLint and Prettier
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run prettier:verify
+      - run: npm run test:unit:coverage
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: jest-coverage
+          path: coverage/
+
+  code-analyzer:
+    name: Code Analyzer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Salesforce CLI and Code Analyzer
+        run: |
+          npm install --global @salesforce/cli
+          sf plugins install code-analyzer
+
+      - name: Scan (fail on Critical or High)
+        run: sf code-analyzer run --severity-threshold 2 --view table --output-file code-analyzer-results.html
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: code-analyzer-report
+          path: code-analyzer-results.html
