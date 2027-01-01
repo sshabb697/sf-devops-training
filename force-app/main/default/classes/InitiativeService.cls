@@ -2,7 +2,7 @@ public with sharing class InitiativeService {
   public static void applyDefaults(List<Initiative__c> records) {
     for (Initiative__c record : records) {
       if (String.isBlank(record.Status__c)) {
-        record.Status__c = 'Planned';
+        record.Status__c = 'New';
       }
     }
   }
