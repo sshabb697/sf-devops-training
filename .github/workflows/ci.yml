@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  lwc-checks:
+    name: Jest, ESLint and Prettier
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run prettier:verify
+      - run: npm run test:unit:coverage
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: jest-coverage
+          path: coverage/
+
+  code-analyzer:
+    name: Code Analyzer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Salesforce CLI and Code Analyzer
+        run: |
+          npm install --global @salesforce/cli
+          sf plugins install code-analyzer
+
+      - name: Scan (fail on Critical or High)
+        run: sf code-analyzer run --severity-threshold 2 --view table --output-file code-analyzer-results.html
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: code-analyzer-report
+          path: code-analyzer-results.html
+
+  validate:
+    name: Validate in acme-dev
+    runs-on: ubuntu-latest
+    needs: lwc-checks
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Salesforce CLI and sfdx-git-delta
+        run: |
+          npm install --global @salesforce/cli
+          echo y | sf plugins install sfdx-git-delta
+
+      - name: Log in to acme-dev with JWT
+        env:
+          SF_JWT_KEY: ${{ secrets.SF_JWT_KEY }}
+          SF_USERNAME: ${{ secrets.DEV_SF_USERNAME }}
+          SF_CLIENT_ID: ${{ secrets.DEV_SF_CLIENT_ID }}
+        run: |
+          echo "$SF_JWT_KEY" > "$RUNNER_TEMP/server.key"
+          sf org login jwt --username "$SF_USERNAME" --client-id "$SF_CLIENT_ID" --jwt-key-file "$RUNNER_TEMP/server.key" --alias ci-org
+          rm "$RUNNER_TEMP/server.key"
+
+      - name: Find what this pull request changes
+        id: delta
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          mkdir delta
+          sf sgd source delta --from "$BASE" --to HEAD --source-dir force-app --output-dir delta
+          cat delta/package/package.xml
+          if grep -q '<types>' delta/package/package.xml delta/destructiveChanges/destructiveChanges.xml; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No Salesforce changes in force-app: nothing to validate." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Validate the changes (runs Apex tests)
+        if: steps.delta.outputs.changed == 'true'
+        run: sf project deploy validate --manifest delta/package/package.xml --post-destructive-changes delta/destructiveChanges/destructiveChanges.xml --target-org ci-org --test-level RunLocalTests --ignore-warnings --wait 30
