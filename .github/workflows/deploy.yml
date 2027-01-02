@@ -1,0 +1,155 @@
+name: Deploy
+
+on:
+  push:
+    branches: [develop, main]
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-dev:
+    name: Deploy to acme-dev
+    if: github.ref_name == 'develop'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Salesforce CLI and sfdx-git-delta
+        run: |
+          npm install --global @salesforce/cli
+          echo y | sf plugins install sfdx-git-delta
+
+      - name: Log in to acme-dev with JWT
+        env:
+          SF_JWT_KEY: ${{ secrets.SF_JWT_KEY }}
+          SF_USERNAME: ${{ secrets.DEV_SF_USERNAME }}
+          SF_CLIENT_ID: ${{ secrets.DEV_SF_CLIENT_ID }}
+        run: |
+          echo "$SF_JWT_KEY" > "$RUNNER_TEMP/server.key"
+          sf org login jwt --username "$SF_USERNAME" --client-id "$SF_CLIENT_ID" --jwt-key-file "$RUNNER_TEMP/server.key" --alias ci-org
+          rm "$RUNNER_TEMP/server.key"
+
+      - name: Find what this push changed
+        id: delta
+        env:
+          FROM: ${{ github.event.before }}
+        run: |
+          mkdir delta
+          sf sgd source delta --from "$FROM" --to HEAD --source-dir force-app --output-dir delta
+          cat delta/package/package.xml
+          if grep -q '<types>' delta/package/package.xml delta/destructiveChanges/destructiveChanges.xml; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No Salesforce changes: nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Deploy the changes
+        if: steps.delta.outputs.changed == 'true'
+        run: sf project deploy start --manifest delta/package/package.xml --post-destructive-changes delta/destructiveChanges/destructiveChanges.xml --target-org ci-org --test-level RunLocalTests --ignore-warnings --wait 30
+
+  validate-prod:
+    name: Validate in acme-prod
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.delta.outputs.changed }}
+      job-id: ${{ steps.validate.outputs.job-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Salesforce CLI and sfdx-git-delta
+        run: |
+          npm install --global @salesforce/cli
+          echo y | sf plugins install sfdx-git-delta
+
+      - name: Log in to acme-prod with JWT
+        env:
+          SF_JWT_KEY: ${{ secrets.SF_JWT_KEY }}
+          SF_USERNAME: ${{ secrets.PROD_SF_USERNAME }}
+          SF_CLIENT_ID: ${{ secrets.PROD_SF_CLIENT_ID }}
+        run: |
+          echo "$SF_JWT_KEY" > "$RUNNER_TEMP/server.key"
+          sf org login jwt --username "$SF_USERNAME" --client-id "$SF_CLIENT_ID" --jwt-key-file "$RUNNER_TEMP/server.key" --alias ci-org
+          rm "$RUNNER_TEMP/server.key"
+
+      - name: Find what changed since the last release
+        id: delta
+        run: |
+          LAST=$(git describe --tags --abbrev=0 --match 'prod-*')
+          echo "Last release: $LAST" >> "$GITHUB_STEP_SUMMARY"
+          mkdir delta
+          sf sgd source delta --from "$LAST" --to HEAD --source-dir force-app --output-dir delta
+          cat delta/package/package.xml
+          if grep -q '<types>' delta/package/package.xml delta/destructiveChanges/destructiveChanges.xml; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No Salesforce changes: nothing to release." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Validate (runs Apex tests, saves nothing)
+        id: validate
+        if: steps.delta.outputs.changed == 'true'
+        run: |
+          sf project deploy validate --manifest delta/package/package.xml --post-destructive-changes delta/destructiveChanges/destructiveChanges.xml --target-org ci-org --test-level RunLocalTests --ignore-warnings --wait 30 --json | tee result.json
+          echo "job-id=$(jq -r '.result.id' result.json)" >> "$GITHUB_OUTPUT"
+
+  release-prod:
+    name: Release to acme-prod
+    needs: validate-prod
+    if: needs.validate-prod.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Salesforce CLI
+        run: npm install --global @salesforce/cli
+
+      - name: Log in to acme-prod with JWT
+        env:
+          SF_JWT_KEY: ${{ secrets.SF_JWT_KEY }}
+          SF_USERNAME: ${{ secrets.PROD_SF_USERNAME }}
+          SF_CLIENT_ID: ${{ secrets.PROD_SF_CLIENT_ID }}
+        run: |
+          echo "$SF_JWT_KEY" > "$RUNNER_TEMP/server.key"
+          sf org login jwt --username "$SF_USERNAME" --client-id "$SF_CLIENT_ID" --jwt-key-file "$RUNNER_TEMP/server.key" --alias ci-org
+          rm "$RUNNER_TEMP/server.key"
+
+      - name: Quick deploy what was validated
+        env:
+          JOB_ID: ${{ needs.validate-prod.outputs.job-id }}
+        run: sf project deploy quick --job-id "$JOB_ID" --target-org ci-org --wait 30
+
+      - name: Tag the release and write release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: prod-${{ github.run_number }}
+        run: |
+          git tag "$TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" --title "Release $TAG" --generate-notes
